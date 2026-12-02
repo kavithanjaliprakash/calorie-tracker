@@ -209,8 +209,57 @@ def add_log(user_name: str, food: dict, quantity: float, unit_name: str,
                        n["kcal"], n["protein_g"], n["carbs_g"], n["sugar_g"], n["fat_g"]))[0]
 
 
-def delete_log(user_name: str, log_id: int) -> None:
-    _rows("DELETE FROM food_logs WHERE log_id = %s AND user_name = %s", (log_id, user_name))
+def delete_log(user_name: str, log_id: int) -> dict | None:
+    """Delete one entry. Returns the deleted row so it can be restored (Undo)."""
+    rows = _rows("DELETE FROM food_logs WHERE log_id = %s AND user_name = %s RETURNING *",
+                 (log_id, user_name))
+    return rows[0] if rows else None
+
+
+def restore_log(row: dict) -> dict:
+    """Put back an entry removed with delete_log (same time and amounts)."""
+    sql = """
+        INSERT INTO food_logs (user_name, food_id, eaten_at, quantity, unit_name, grams_eaten,
+                               kcal, protein_g, carbs_g, sugar_g, fat_g)
+        VALUES (%(user_name)s, %(food_id)s, %(eaten_at)s, %(quantity)s, %(unit_name)s, %(grams_eaten)s,
+                %(kcal)s, %(protein_g)s, %(carbs_g)s, %(sugar_g)s, %(fat_g)s)
+        RETURNING *
+    """
+    return _rows(sql, row)[0]
+
+
+def update_log(user_name: str, log_id: int, quantity: float, unit_name: str) -> dict | None:
+    """Change how much was eaten for one entry; nutrition is recalculated."""
+    found = _rows("SELECT food_id FROM food_logs WHERE log_id = %s AND user_name = %s", (log_id, user_name))
+    if not found:
+        return None
+    food = get_food(found[0]["food_id"])
+    grams = grams_for(quantity, unit_name, get_unit_options(food))
+    n = nutrition_for(food, grams)
+    sql = """
+        UPDATE food_logs SET quantity = %s, unit_name = %s, grams_eaten = %s,
+               kcal = %s, protein_g = %s, carbs_g = %s, sugar_g = %s, fat_g = %s
+        WHERE log_id = %s AND user_name = %s
+        RETURNING *
+    """
+    return _rows(sql, (quantity, unit_name, grams, n["kcal"], n["protein_g"], n["carbs_g"],
+                       n["sugar_g"], n["fat_g"], log_id, user_name))[0]
+
+
+def recent_foods(user_name: str, limit: int = 5) -> list[dict]:
+    """Foods this person logs most often (then most recently), with the amount they last had."""
+    sql = """
+        SELECT f.*, c.times, last.quantity, last.unit_name, last.grams_eaten, last.kcal AS last_kcal
+        FROM (SELECT food_id, count(*) AS times, max(eaten_at) AS last_at
+              FROM food_logs WHERE user_name = %(u)s GROUP BY food_id) c
+        JOIN foods f USING (food_id)
+        JOIN LATERAL (SELECT quantity, unit_name, grams_eaten, kcal FROM food_logs l
+                      WHERE l.user_name = %(u)s AND l.food_id = c.food_id
+                      ORDER BY l.eaten_at DESC LIMIT 1) last ON true
+        ORDER BY c.times DESC, c.last_at DESC
+        LIMIT %(n)s
+    """
+    return _rows(sql, {"u": user_name, "n": limit})
 
 
 def logs_for_day(user_name: str, day: dt.date) -> list[dict]:
@@ -241,6 +290,13 @@ def daily_totals(user_name: str, start: dt.date, end: dt.date) -> list[dict]:
 
 
 # ---------------------------------------------------------------- goals
+DEFAULT_GOALS = {"kcal_day": 2000, "protein_day": 60, "sugar_max_day": 35, "fat_max_day": 65}
+
+
+def has_goals(user_name: str) -> bool:
+    return bool(_rows("SELECT 1 FROM goals WHERE user_name = %s", (user_name,)))
+
+
 def get_goals(user_name: str) -> dict:
     sql = """
         INSERT INTO goals (user_name) VALUES (%s)

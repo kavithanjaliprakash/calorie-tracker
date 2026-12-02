@@ -1,7 +1,9 @@
-"""Click-through tests of the Phase 3 screens with an in-memory fake database.
+"""Click-through tests of the app screens with an in-memory fake database.
 
 Run:  python -m pytest tests -q
 No Neon or internet needed: services.db and the food search are replaced with fakes.
+Note: the test harness re-runs the page it last opened, so after an action that moves to
+another page (Save, Add food), tests open that page explicitly with at.switch_page.
 """
 from __future__ import annotations
 
@@ -21,14 +23,16 @@ from services import db, ui  # noqa: E402
 LAYS = dict(food_id=1, name="Lay's magic masala", brand="Pepsico", food_type="packaged",
             net_weight_g=None, serving_g=D("40"), kcal_100g=D("531"), protein_100g=D("6.6"),
             carbs_100g=D("51.9"), sugar_100g=D("1.6"), fat_100g=D("33"), source="off",
-            verified=True, score=1.0)
+            verified=True, is_liquid=False, score=1.0)
 IDLI = dict(food_id=2, name="Idli", brand=None, food_type="dish", net_weight_g=None,
             serving_g=D("25.1"), kcal_100g=D("137.5"), protein_100g=D("4.6"), carbs_100g=D("27"),
-            sugar_100g=D("0.2"), fat_100g=D("0.4"), source="indb", verified=True, score=1.0)
+            sugar_100g=D("0.2"), fat_100g=D("0.4"), source="indb", verified=True, is_liquid=False,
+            score=1.0)
 CHAI = dict(food_id=3, name="Hot tea (Garam Chai)", brand=None, food_type="dish", net_weight_g=None,
             serving_g=D("210.5"), kcal_100g=D("16.1"), protein_100g=D("0.5"), carbs_100g=D("2.6"),
             sugar_100g=D("2.0"), fat_100g=D("0.4"), source="indb", verified=True, is_liquid=True,
             score=1.0)
+FOODS = {f["food_id"]: f for f in (LAYS, IDLI, CHAI)}
 # own=True: this food's own unit; own=False: a generic rule for its food type
 RULES = {2: [{"unit_name": "idli", "grams": D("25.1"), "own": True},
              {"unit_name": "katori", "grams": D("150"), "own": False}],
@@ -40,33 +44,68 @@ RULES = {2: [{"unit_name": "idli", "grams": D("25.1"), "own": True},
 @pytest.fixture()
 def fake_db(monkeypatch):
     store: list[dict] = []
+    goals: dict[str, dict] = {}
+
+    def options(food):
+        return db.unit_options(food, RULES[food["food_id"]])
 
     def add_log(user, food, quantity, unit_name, eaten_at=None):
-        options = db.unit_options(food, RULES[food["food_id"]])
-        grams = db.grams_for(quantity, unit_name, options)
+        grams = db.grams_for(quantity, unit_name, options(food))
         n = db.nutrition_for(food, grams)
-        row = dict(log_id=len(store) + 1, user_name=user, food_id=food["food_id"], name=food["name"],
-                   brand=food["brand"], is_liquid=food.get("is_liquid", False), quantity=quantity, unit_name=unit_name, grams_eaten=grams,
-                   eaten_at=dt.datetime.now(ui.IST), kcal=n["kcal"], protein_g=n["protein_g"],
-                   carbs_g=n["carbs_g"], sugar_g=n["sugar_g"], fat_g=n["fat_g"])
+        row = dict(log_id=max([r["log_id"] for r in store], default=0) + 1, user_name=user,
+                   food_id=food["food_id"], name=food["name"], brand=food["brand"],
+                   is_liquid=food.get("is_liquid", False), quantity=quantity, unit_name=unit_name,
+                   grams_eaten=grams, eaten_at=eaten_at or dt.datetime.now(ui.IST), kcal=n["kcal"],
+                   protein_g=n["protein_g"], carbs_g=n["carbs_g"], sugar_g=n["sugar_g"], fat_g=n["fat_g"])
         store.append(row)
         return row
 
-    monkeypatch.setattr(ui, "find_foods", lambda q, limit=5: [f for f in (LAYS, IDLI, CHAI)
-                                                              if q.lower()[:3] in f["name"].lower()])
-    monkeypatch.setattr(db, "get_unit_options", lambda f: db.unit_options(f, RULES[f["food_id"]]))
-    monkeypatch.setattr(db, "add_log", add_log)
-    monkeypatch.setattr(db, "upgrade_schema", lambda: None)
-    monkeypatch.setattr(db, "logs_for_day", lambda u, d: [r for r in store if r["user_name"] == u])
     def delete_log(user, log_id):
+        row = next((r for r in store if r["log_id"] == log_id), None)
         store[:] = [r for r in store if r["log_id"] != log_id]
+        return row
 
-    monkeypatch.setattr(db, "delete_log", delete_log)
-    monkeypatch.setattr(db, "get_goals", lambda u: dict(user_name=u, kcal_day=D("2000"),
-                                                        protein_day=D("60"), sugar_max_day=D("35"),
-                                                        fat_max_day=D("65")))
-    ui.search.clear()
-    ui.unit_options.clear()
+    def update_log(user, log_id, quantity, unit_name):
+        row = next(r for r in store if r["log_id"] == log_id)
+        food = FOODS[row["food_id"]]
+        grams = db.grams_for(quantity, unit_name, options(food))
+        row.update(quantity=quantity, unit_name=unit_name, grams_eaten=grams, **db.nutrition_for(food, grams))
+        return row
+
+    def recent_foods(user, limit=5):
+        seen = {}
+        for r in reversed(store):
+            if r["user_name"] == user and r["food_id"] not in seen:
+                seen[r["food_id"]] = dict(FOODS[r["food_id"]], quantity=r["quantity"], unit_name=r["unit_name"])
+        return list(seen.values())[:limit]
+
+    def daily_totals(user, start, end):
+        out, d = [], start
+        while d <= end:
+            day_rows = [r for r in store if r["eaten_at"].astimezone(ui.IST).date() == d]
+            out.append(dict(day=d, kcal=sum(r["kcal"] for r in day_rows), entries=len(day_rows)))
+            d += dt.timedelta(days=1)
+        return out
+
+    def set_goals(user, kcal, protein, sugar, fat):
+        goals[user] = dict(user_name=user, kcal_day=kcal, protein_day=protein, sugar_max_day=sugar,
+                           fat_max_day=fat)
+        return goals[user]
+
+    monkeypatch.setattr(ui, "find_foods", lambda q, limit=5: [f for f in FOODS.values()
+                                                              if q.lower()[:3] in f["name"].lower()])
+    for name, fn in dict(
+        get_unit_options=options, add_log=add_log, delete_log=delete_log, update_log=update_log,
+        restore_log=lambda row: store.append(row) or row, recent_foods=recent_foods,
+        daily_totals=daily_totals, set_goals=set_goals, upgrade_schema=lambda: None,
+        has_goals=lambda u: u in goals, get_food=lambda i: FOODS[i],
+        logs_for_day=lambda u, d: [r for r in store if r["user_name"] == u
+                                   and r["eaten_at"].astimezone(ui.IST).date() == d],
+        get_goals=lambda u: goals.get(u) or set_goals(u, D("2000"), D("60"), D("35"), D("65")),
+    ).items():
+        monkeypatch.setattr(db, name, fn)
+    for cached in (ui.search, ui.unit_options, ui.food_by_id):
+        cached.clear()
     return store
 
 
@@ -74,113 +113,159 @@ def start(name="Kavitha") -> AppTest:
     at = AppTest.from_file(str(ROOT / "app.py"), default_timeout=30)
     at.run()
     at.text_input[0].input(name)
-    at.button[0].click()
+    at.button[0].click()  # Start logging
     at.run()
     return at
 
 
-def test_welcome_asks_for_name(fake_db):
+def open_add(at: AppTest, query: str) -> AppTest:
+    at.switch_page("views/add_food.py").run()
+    at.text_input(key="af_query").input(query).run()
+    return at
+
+
+def pick(at: AppTest, food_id: int) -> AppTest:
+    at.button(key=f"pick_{food_id}").click().run()
+    return at
+
+
+def save(at: AppTest) -> AppTest:
+    at.button(key="af_save").click().run()
+    at.switch_page("views/today.py").run()
+    return at
+
+
+def page_text(at: AppTest) -> str:
+    return " ".join(m.value for m in at.markdown)
+
+
+# ---------------------------------------------------------------- welcome
+def test_welcome_needs_a_name(fake_db):
     at = AppTest.from_file(str(ROOT / "app.py"))
     at.run()
-    assert at.title[0].value.endswith("Calorie Tracker")
-    at.button[0].click().run()  # Start with no name
+    assert "Know what" in page_text(at)
+    at.button[0].click().run()
     assert "type a name" in at.warning[0].value
 
 
-def test_name_opens_today_with_empty_day(fake_db):
+def test_welcome_saves_custom_targets(fake_db):
+    at = AppTest.from_file(str(ROOT / "app.py"))
+    at.run()
+    at.text_input[0].input("Meera")
+    at.number_input[0].set_value(1800)
+    at.button[0].click().run()
+    assert at.session_state["user"] == "meera"
+    assert "Hi, Meera" in page_text(at)
+    assert "0 / 1,800 kcal" in page_text(at)
+
+
+def test_name_is_trimmed_and_lowercased_for_the_log(fake_db):
     at = start("  Kavitha  ")
     assert at.session_state["user"] == "kavitha"
-    assert at.title[0].value.startswith("Hi, Kavitha")
-    assert "Nothing logged yet" in at.info[0].value
+    assert "Nothing logged yet" in page_text(at)
 
 
-def test_log_pack_falls_back_to_serving(fake_db):
-    at = start()
-    at.switch_page("views/add_food.py").run()
-    at.text_input[0].input("lays").run()
-    assert at.selectbox[0].value == "serving"  # no pack weight -> serving is the default
-    assert at.metric[0].value == "212"  # 40 g x 531 kcal/100 g
-    at.button[0].click().run()  # Log it -> back to Today
-    assert len(fake_db) == 1 and fake_db[0]["grams_eaten"] == 40.0
-    assert at.title[0].value.startswith("Hi,")
-    assert at.metric[0].value == "212 kcal"
+# ---------------------------------------------------------------- add food
+def test_pack_without_weight_defaults_to_serving(fake_db):
+    at = pick(open_add(start(), "lays"), 1)
+    assert at.segmented_control[0].value == "serving"
+    assert "212" in page_text(at)  # 40 g x 531 kcal/100 g
+    save(at)
+    assert fake_db[0]["grams_eaten"] == 40.0
+    assert "212 <small>kcal eaten" in page_text(at)
 
 
-def test_two_idlis_and_totals(fake_db):
-    at = start()
-    at.switch_page("views/add_food.py").run()
-    at.text_input[0].input("idli").run()
-    at.radio[0].set_value(0).run()
-    at.selectbox[0].set_value("idli").run()
-    at.number_input[0].set_value(2.0).run()
-    assert at.metric[0].value == "69"  # 50.2 g of idli
-    at.button[0].click().run()
+def test_typing_2_idlis_prefills_quantity(fake_db):
+    at = pick(open_add(start(), "2 idlis"), 2)
+    assert at.segmented_control[0].value == "idli"
+    assert at.number_input[0].value == 2.0
+    save(at)
     assert fake_db[0]["quantity"] == 2.0 and fake_db[0]["grams_eaten"] == 50.2
-    assert at.metric[0].value == "69 kcal"
-    assert at.metric[1].value == "1,931 kcal"  # left of 2000
+    assert "69 <small>kcal eaten" in page_text(at)
 
 
-def test_grams_unit_starts_at_100(fake_db):
-    at = start()
-    at.switch_page("views/add_food.py").run()
-    at.text_input[0].input("idli").run()
-    at.selectbox[0].set_value("g").run()
+def test_quick_amount_and_grams(fake_db):
+    at = pick(open_add(start(), "idli"), 2)
+    at.segmented_control[0].set_value("g").run()
     assert at.number_input[0].value == 100.0
-    assert at.metric[0].value == "138"  # 100 g of idli
-
-
-def test_delete_entry(fake_db):
-    at = start()
-    at.switch_page("views/add_food.py").run()
-    at.text_input[0].input("lays").run()
-    at.button[0].click().run()
-    # The test harness re-runs the page it last opened, so open Today explicitly
-    # (in the real app, Log it already lands on Today).
-    at.switch_page("views/today.py").run()
-    delete = [b for b in at.button if b.key and b.key.startswith("del_")]
-    delete[0].click().run()
-    assert fake_db == []
-    assert "Nothing logged yet" in at.info[0].value
-
-
-def test_no_match_message(fake_db):
-    at = start()
-    at.switch_page("views/add_food.py").run()
-    at.text_input[0].input("zzzz").run()
-    assert "No match found" in at.warning[0].value
-
-
-def test_over_limit_warning(fake_db):
-    at = start()
-    at.switch_page("views/add_food.py").run()
-    at.text_input[0].input("lays").run()
-    at.number_input[0].set_value(5.0).run()  # 5 servings = 200 g -> 66 g fat, over 65 g
-    at.button[0].click().run()
-    assert any("Over the fat limit" in c.value for c in at.caption)
-
-
-def test_idli_defaults_to_idli_not_duplicate_serving(fake_db):
-    at = start()
-    at.switch_page("views/add_food.py").run()
-    at.text_input[0].input("idli").run()
-    assert at.selectbox[0].value == "idli"
-    assert "serving" not in at.selectbox[0].options
+    at.pills[0].set_value(200).run()
+    assert at.number_input[0].value == 200.0
+    save(at)
+    assert fake_db[0]["unit_name"] == "g" and fake_db[0]["grams_eaten"] == 200.0
 
 
 def test_drink_uses_ml_units(fake_db):
-    at = start()
-    at.switch_page("views/add_food.py").run()
-    at.text_input[0].input("tea").run()
-    assert "kcal/100 ml" in at.radio[0].options[0]
-    unit = at.selectbox[0]
-    assert unit.value == "tea cup"
-    assert "tea cup (210.5 ml)" in unit.options
-    assert {"glass (250 ml)", "cup (200 ml)", "litre (1000 ml)", "ml"} <= set(unit.options)
-    assert not any("katori" in o or o == "grams" for o in unit.options)
-    at.selectbox[0].set_value("ml").run()
+    at = open_add(start(), "tea")
+    assert "kcal/100 ml" in at.button(key="pick_3").label
+    pick(at, 3)
+    seg = at.segmented_control[0]
+    assert seg.value == "tea cup"
+    assert "ml" in seg.options and "g" not in seg.options
+    at.segmented_control[0].set_value("ml").run()
     assert at.number_input[0].value == 200.0
-    assert at.metric[0].value == "32"  # 200 ml x 16.1 kcal/100 ml
-    at.button[0].click().run()
+    save(at)
     assert fake_db[0]["unit_name"] == "ml" and fake_db[0]["grams_eaten"] == 200.0
+    assert "200 ml" in page_text(at)
+
+
+def test_not_this_switches_food(fake_db):
+    at = pick(open_add(start(), "i"), 1)  # "i" matches all three fake foods
+    at.button(key="alt_2").click().run()
+    assert "Idli" in page_text(at)
+
+
+def test_no_match_message(fake_db):
+    at = open_add(start(), "zzzz")
+    assert "No match found" in at.warning[0].value
+
+
+def test_recent_food_one_tap(fake_db):
+    at = save(pick(open_add(start(), "2 idlis"), 2))
+    at.switch_page("views/add_food.py").run()
+    at.button(key="recent_2").click().run()
+    assert len(fake_db) == 2 and fake_db[1]["quantity"] == 2.0
+
+
+# ---------------------------------------------------------------- today
+def test_delete_then_undo(fake_db):
+    at = save(pick(open_add(start(), "lays"), 1))
+    at.button(key="del_1").click().run()
+    assert fake_db == [] and "Nothing logged yet" in page_text(at)
+    at.button(key="undo_btn").click().run()
+    assert len(fake_db) == 1 and "212 <small>kcal eaten" in page_text(at)
+
+
+def test_edit_amount(fake_db):
+    at = save(pick(open_add(start(), "lays"), 1))
+    at.number_input(key="eq_1_serving").set_value(2.0).run()
+    at.button(key="es_1").click().run()
+    assert fake_db[0]["grams_eaten"] == 80.0
+    assert "425 <small>kcal eaten" in page_text(at)
+
+
+def test_over_limit_badge(fake_db):
+    at = pick(open_add(start(), "lays"), 1)
+    at.number_input[0].set_value(5.0).run()  # 200 g -> 66 g fat, over the 65 g limit
+    save(at)
+    assert "OVER LIMIT" in page_text(at)
+
+
+def test_previous_day_logging(fake_db):
+    at = start()
+    at.button(key="day_prev").click().run()
+    yesterday = ui.today_ist() - dt.timedelta(days=1)
+    at = pick(open_add(at, "lays"), 1)
+    assert at.button(key="af_save").label.startswith("Save to ")
+    save(at)
+    assert fake_db[0]["eaten_at"].date() == yesterday
+
+
+# ---------------------------------------------------------------- history & goals
+def test_history_and_goal_save(fake_db):
+    at = save(pick(open_add(start(), "lays"), 1))
+    at.switch_page("views/history.py").run()
+    assert "7-day calorie trend" in page_text(at)
+    at.number_input[0].set_value(1500)
+    next(b for b in at.button if b.label == "Save daily goals").click().run()
     at.switch_page("views/today.py").run()
-    assert any("200 ml" in m.value for m in at.markdown)
+    assert "/ 1,500 kcal" in page_text(at)
