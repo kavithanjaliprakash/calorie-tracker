@@ -11,6 +11,7 @@ from collections import deque
 import requests
 
 from services.config import get_secret
+from services.liquids import looks_liquid
 
 BASE = "https://world.openfoodfacts.org"
 SEARCH_LIMIT_PER_MIN = 10
@@ -64,10 +65,13 @@ def normalise(product: dict) -> dict | None:
         "micros": None,
         "source": "off",
         "source_ref": product.get("code"),
+        # Drinks on Open Food Facts are per 100 ml and sold in ml / litres
+        "is_liquid": looks_liquid(product["product_name"],
+                                  quantity_unit=product.get("product_quantity_unit")),
     }
 
 
-FIELDS = "code,product_name,brands,product_quantity,serving_quantity,nutriments"
+FIELDS = "code,product_name,brands,product_quantity,product_quantity_unit,serving_quantity,nutriments"
 SEARCH_A_LICIOUS = "https://search.openfoodfacts.org/search"
 INDIA_PREFIX = "890"  # GS1 barcode prefix for India
 

@@ -21,6 +21,8 @@ import pandas as pd
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
+from services.liquids import looks_liquid  # noqa: E402
+
 # If the automatic choice is wrong, put the exact Excel column name here, e.g. "kcal": "energy_kcal"
 OVERRIDES: dict[str, str] = {}
 
@@ -133,10 +135,12 @@ def main() -> None:
             "source": "indb",
             "source_ref": code,
             "verified": True,
+            "is_liquid": looks_liquid(name, serving_unit),
         })
 
     dishes = sum(f["food_type"] == "dish" for f in foods)
     print(f"\nRows ready: {len(foods)}  (dishes: {dishes}, raw foods: {len(foods) - dishes})")
+    print(f"Drinks (logged in ml): {sum(f['is_liquid'] for f in foods)}")
     print(f"Extra nutrient columns kept in 'micros': {len(micro_cols)}")
     with_serving = [f for f in foods if f["serving_g"]]
     print(f"Foods with a serving unit from INDB: {len(with_serving)}")

@@ -25,9 +25,12 @@ CREATE TABLE IF NOT EXISTS foods (
     source        TEXT NOT NULL CHECK (source IN ('off', 'indb', 'user_label')),
     source_ref    TEXT,               -- barcode for OFF, food code for INDB
     verified      BOOLEAN NOT NULL DEFAULT FALSE,
+    is_liquid     BOOLEAN NOT NULL DEFAULT FALSE,  -- drinks: logged in ml (1 ml counted as 1 g)
     created_at    TIMESTAMPTZ NOT NULL DEFAULT now(),
     UNIQUE (source, source_ref)
 );
+-- Added in Phase 3 for databases created before the column existed
+ALTER TABLE foods ADD COLUMN IF NOT EXISTS is_liquid BOOLEAN NOT NULL DEFAULT FALSE;
 CREATE INDEX IF NOT EXISTS foods_name_trgm  ON foods USING gin (name gin_trgm_ops);
 CREATE INDEX IF NOT EXISTS foods_brand_trgm ON foods USING gin (brand gin_trgm_ops);
 

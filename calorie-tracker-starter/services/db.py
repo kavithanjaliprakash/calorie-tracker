@@ -8,6 +8,7 @@ import psycopg2
 import psycopg2.extras
 
 from services.config import get_secret
+from services.liquids import LIQUID_UNITS, looks_liquid
 
 TIME_ZONE = "Asia/Kolkata"  # days start and end at midnight India time
 NUTRIENTS = ("kcal", "protein", "carbs", "sugar", "fat")
@@ -75,6 +76,20 @@ def unit_options(food: dict, unit_rows: list[dict]) -> dict[str, float]:
         options["pack"] = float(food["net_weight_g"])
     if food.get("serving_g"):
         options["serving"] = float(food["serving_g"])
+    # INDB stores a dish's serving as both serving_g and a named unit (1 idli = 25.1 g):
+    # show the named unit only.
+    own = {row["unit_name"]: float(row["grams"]) for row in unit_rows if row.get("own")}
+    if "serving" in options and options["serving"] in own.values():
+        del options["serving"]
+    if food.get("is_liquid"):
+        # Drinks: this food's own units (e.g. INDB's 'tall glass'), then glass/cup/litre/ml.
+        # Generic dish units like katori or plate don't apply.
+        for row in unit_rows:
+            if row.get("own"):
+                options.setdefault(row["unit_name"], float(row["grams"]))
+        for unit, grams in LIQUID_UNITS.items():
+            options.setdefault(unit, float(grams))
+        return options
     for row in unit_rows:  # per-food rows first (they come sorted that way)
         options.setdefault(row["unit_name"], float(row["grams"]))
     options.setdefault("g", 1.0)
@@ -86,11 +101,11 @@ DEFAULT_UNIT_ORDER = ("pack", "serving")
 
 def default_unit(options: dict[str, float]) -> str:
     """Unit the quantity picker starts on: pack, else serving, else the first
-    food-specific unit (e.g. idli, katori), else grams."""
+    food-specific unit (e.g. idli, katori, glass), else grams / ml."""
     for unit in DEFAULT_UNIT_ORDER:
         if unit in options:
             return unit
-    return next((u for u in options if u != "g"), "g")
+    return next((u for u in options if u not in ("g", "ml")), "ml" if "ml" in options else "g")
 
 
 def resolve_unit(requested: str, options: dict[str, float]) -> tuple[str, str | None]:
@@ -102,8 +117,9 @@ def resolve_unit(requested: str, options: dict[str, float]) -> tuple[str, str | 
     if requested in options:
         return requested, None
     fallback = default_unit(options)
-    if fallback == "g":
-        return "g", f"'{requested}' weight isn't known for this food. Enter the amount in grams."
+    if fallback in ("g", "ml"):
+        word = "grams" if fallback == "g" else "ml"
+        return fallback, f"'{requested}' size isn't known for this food. Enter the amount in {word}."
     return fallback, (f"'{requested}' weight isn't known for this food, "
                       f"so counting by {fallback} ({options[fallback]:g} g each) instead.")
 
@@ -137,7 +153,7 @@ def get_unit_options(food: dict) -> dict[str, float]:
     # Most specific first: this food's own rows, then name rules (longest match first,
     # so 'masala dosa' beats 'dosa'), then the defaults for its food_type.
     sql = """
-        SELECT unit_name, grams FROM units
+        SELECT unit_name, grams, food_id IS NOT NULL AS own FROM units
         WHERE food_id = %(id)s
            OR (food_id IS NULL AND food_type = %(type)s
                AND (name_match IS NULL OR lower(%(name)s) LIKE '%%' || name_match || '%%'))
@@ -149,7 +165,7 @@ def get_unit_options(food: dict) -> dict[str, float]:
 
 _FOOD_COLS = ["name", "brand", "flavour", "food_type", "net_weight_g", "serving_g",
               "kcal_100g", "protein_100g", "carbs_100g", "sugar_100g", "fat_100g",
-              "sodium_100g", "micros", "source", "source_ref", "verified"]
+              "sodium_100g", "micros", "source", "source_ref", "verified", "is_liquid"]
 _UPSERT_SQL = f"""
     INSERT INTO foods ({", ".join(_FOOD_COLS)}) VALUES ({", ".join(["%s"] * len(_FOOD_COLS))})
     ON CONFLICT (source, source_ref) DO UPDATE SET
@@ -162,6 +178,7 @@ def _food_values(food: dict) -> tuple:
     values = [food.get(c) for c in _FOOD_COLS]
     values[_FOOD_COLS.index("micros")] = psycopg2.extras.Json(food["micros"]) if food.get("micros") else None
     values[_FOOD_COLS.index("verified")] = bool(food.get("verified", False))
+    values[_FOOD_COLS.index("is_liquid")] = bool(food.get("is_liquid", False))
     return tuple(values)
 
 
@@ -198,7 +215,7 @@ def delete_log(user_name: str, log_id: int) -> None:
 
 def logs_for_day(user_name: str, day: dt.date) -> list[dict]:
     sql = f"""
-        SELECT l.*, f.name, f.brand FROM food_logs l JOIN foods f USING (food_id)
+        SELECT l.*, f.name, f.brand, f.is_liquid FROM food_logs l JOIN foods f USING (food_id)
         WHERE l.user_name = %s AND (l.eaten_at AT TIME ZONE '{TIME_ZONE}')::date = %s
         ORDER BY l.eaten_at
     """
@@ -244,3 +261,30 @@ def set_goals(user_name: str, kcal_day: float, protein_day: float,
         RETURNING *
     """
     return _rows(sql, (user_name, kcal_day, protein_day, sugar_max_day, fat_max_day))[0]
+
+
+# ---------------------------------------------------------------- upgrades
+def mark_drinks() -> int:
+    """Set foods.is_liquid for every food from its name and serving unit. Returns the drink count."""
+    foods = _rows("""
+        SELECT f.food_id, f.name,
+               (SELECT u.unit_name FROM units u WHERE u.food_id = f.food_id LIMIT 1) AS serving_unit
+        FROM foods f
+    """)
+    drinks = [f["food_id"] for f in foods if looks_liquid(f["name"], f["serving_unit"])]
+    _rows("UPDATE foods SET is_liquid = (food_id = ANY(%s))", (drinks,))
+    return len(drinks)
+
+
+def upgrade_schema() -> None:
+    """Bring an older database up to date (safe to call on every app start).
+
+    Phase 3: adds foods.is_liquid and marks the drinks already saved.
+    """
+    has_column = _rows("""
+        SELECT 1 FROM information_schema.columns
+        WHERE table_name = 'foods' AND column_name = 'is_liquid'
+    """)
+    if not has_column:
+        _rows("ALTER TABLE foods ADD COLUMN IF NOT EXISTS is_liquid BOOLEAN NOT NULL DEFAULT FALSE")
+        mark_drinks()
