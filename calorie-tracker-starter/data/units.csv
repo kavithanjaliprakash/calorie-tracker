@@ -1,0 +1,46 @@
+food_type,name_match,unit_name,grams,note
+dish,,katori,150,generic bowl of a cooked dish
+dish,,bowl,150,same as katori
+dish,,cup,200,
+dish,,glass,250,drinks like lassi or buttermilk
+dish,,tablespoon,15,
+dish,,teaspoon,5,
+dish,,ladle,60,
+dish,,plate,250,
+dish,,handful,30,
+dish,,slice,30,
+dish,,scoop,50,
+dish,,piece,50,fallback when a dish has no piece weight of its own
+raw,,cup,150,
+raw,,tablespoon,15,
+raw,,teaspoon,5,
+raw,,handful,30,
+raw,,piece,100,e.g. one medium fruit
+packaged,,piece,10,fallback for one biscuit or chip
+dish,idli,idli,40,
+dish,dosa,dosa,80,plain dosa
+dish,masala dosa,dosa,150,
+dish,chapati,chapati,40,
+dish,chapati,roti,40,
+dish,roti,roti,40,
+dish,phulka,roti,30,
+dish,paratha,paratha,80,
+dish,puri,puri,25,
+dish,vada,vada,50,medu vada
+dish,laddoo,laddoo,40,
+dish,ladoo,laddoo,40,
+dish,samosa,samosa,60,
+dish,pongal,katori,180,
+dish,rice,katori,150,cooked rice dishes
+dish,dal,katori,180,
+dish,sambar,katori,180,
+dish,curd,katori,150,
+dish,upma,katori,180,
+dish,poha,katori,150,
+dish,biryani,plate,300,
+dish,egg,egg,50,one boiled egg without shell
+raw,egg,egg,50,
+raw,banana,banana,100,medium banana edible portion
+packaged,biscuit,biscuit,8,generic sweet biscuit
+packaged,parle-g,biscuit,7,
+packaged,marie,biscuit,6,

@@ -1,0 +1,4 @@
+# Git tracks only the calorie tracker project inside this folder
+/*
+!/.gitignore
+!/calorie-tracker-starter/
