@@ -76,9 +76,9 @@ def confirm(food: dict, matches: list[dict]) -> None:
     others = [m for m in matches if m["food_id"] != food["food_id"]][:3]
     if others:
         with st.popover(f"Not this? See {len(others)} other match{'es' if len(others) > 1 else ''}",
-                        use_container_width=True):
+                        width="stretch"):
             for m in others:
-                if st.button(food_label(m), key=f"alt_{m['food_id']}", use_container_width=True):
+                if st.button(food_label(m), key=f"alt_{m['food_id']}", width="stretch"):
                     st.session_state["af_pick"] = m["food_id"]
                     st.rerun()
 
@@ -131,7 +131,7 @@ def confirm(food: dict, matches: list[dict]) -> None:
     if logging_past_day:
         st.caption(f"This will be logged on **{day:%A, %d %b}**.")
     if st.button("Save to today's log ✓" if not logging_past_day else f"Save to {day:%d %b} ✓",
-                 type="primary", use_container_width=True, key="af_save"):
+                 type="primary", width="stretch", key="af_save"):
         save(food, quantity, unit, grams, n["kcal"])
 
 
@@ -163,7 +163,7 @@ def search_step() -> None:
         st.markdown(theme.label("Pick the closest match", f"{len(matches)} found"), unsafe_allow_html=True)
         for m in matches:
             label = food_label(m)
-            if st.button(label, key=f"pick_{m['food_id']}", use_container_width=True):
+            if st.button(label, key=f"pick_{m['food_id']}", width="stretch"):
                 st.session_state.update(af_pick=m["food_id"], af_matches=matches, af_hint=hint)
                 st.rerun()
         return
@@ -189,7 +189,7 @@ def search_step() -> None:
             c1.markdown(f'<div class="ct-entry"><div class="n">{esc(food_title(r))}</div>'
                         f'<div class="d">{esc(amount_text(qty, unit, grams, liquid))} · {kcal:,.0f} kcal</div>'
                         '</div>', unsafe_allow_html=True)
-            if c2.button("＋ Log", key=f"recent_{r['food_id']}", use_container_width=True):
+            if c2.button("＋ Log", key=f"recent_{r['food_id']}", width="stretch"):
                 save(r, qty, unit, grams, kcal)
 
 

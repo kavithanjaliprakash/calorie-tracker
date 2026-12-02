@@ -27,10 +27,10 @@ if c_next.button("›", key="day_next", help="Next day", disabled=day >= today):
     st.session_state["day"] = day + dt.timedelta(days=1)
     st.rerun()
 first_name = st.session_state["display_name"].split()[0].title()
-with c_name.popover(f"{first_name} · Edit", use_container_width=True):
+with c_name.popover(f"{first_name} · Edit", width="stretch"):
     st.write(f"Logging as **{esc(st.session_state['display_name'])}**")
     st.caption("Switching name shows that person's log. Your entries stay saved under your name.")
-    if st.button("Switch name", use_container_width=True):
+    if st.button("Switch name", width="stretch"):
         for key in ("user", "display_name", "day", "undo"):
             st.session_state.pop(key, None)
         st.query_params.clear()
@@ -73,7 +73,7 @@ if undo := st.session_state.get("undo"):
     with st.container(border=True, key="card_undo"):
         u1, u2 = st.columns([3, 1], vertical_alignment="center")
         u1.markdown(f"Removed **{esc(undo['label'])}**")
-        if u2.button("Undo", key="undo_btn", use_container_width=True):
+        if u2.button("Undo", key="undo_btn", width="stretch"):
             db.restore_log(undo["row"])
             st.session_state.pop("undo", None)
             st.session_state["flash"] = f"Put back {undo['label']}"
@@ -119,7 +119,7 @@ for log in logs:
                                       else (100.0 if is_measure else 1.0),
                                       step=10.0 if is_measure else 0.5, format="%g",
                                       key=f"eq_{log['log_id']}_{new_unit}")
-            if st.button("Save", key=f"es_{log['log_id']}", type="primary", use_container_width=True):
+            if st.button("Save", key=f"es_{log['log_id']}", type="primary", width="stretch"):
                 db.update_log(user, log["log_id"], new_qty, new_unit)
                 st.session_state["flash"] = f"Updated {name}"
                 st.rerun()
@@ -131,6 +131,6 @@ for log in logs:
 
 # ---------------------------------------------------------------- floating Add food
 with st.container(key="fab"):
-    if st.button("＋  Add food", type="primary", use_container_width=True, key="add_food_btn"):
+    if st.button("＋  Add food", type="primary", width="stretch", key="add_food_btn"):
         st.session_state.pop("undo", None)
         st.switch_page("views/add_food.py")

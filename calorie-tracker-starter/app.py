@@ -51,7 +51,7 @@ def welcome() -> None:
             sugar = c1.number_input("Sugar limit (g max)", 5, 200, d["sugar_max_day"], step=5)
             fat = c2.number_input("Fat limit (g max)", 10, 300, d["fat_max_day"], step=5)
             st.caption("You can change these later in History & Goals.")
-        start = st.form_submit_button("Start logging →", type="primary", use_container_width=True)
+        start = st.form_submit_button("Start logging →", type="primary", width="stretch")
     if not start:
         return
     if not clean_name(name):
@@ -93,6 +93,6 @@ with st.container(key="bottomnav"):
     left, right = st.columns(2)
     for col, page, key in ((left, today_page, "today"), (right, history_page, "history")):
         with col.container(key="nav_active" if current.title == page.title else f"nav_{key}"):
-            st.page_link(page, label=page.title, icon=page.icon, use_container_width=True)
+            st.page_link(page, label=page.title, icon=page.icon, width="stretch")
 
 current.run()

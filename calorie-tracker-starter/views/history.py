@@ -65,7 +65,7 @@ fig.update_layout(
     dragmode=False,
 )
 with st.container(border=True, key="card_chart"):
-    st.plotly_chart(fig, use_container_width=True, config={"displayModeBar": False})
+    st.plotly_chart(fig, width="stretch", config={"displayModeBar": False})
     st.markdown('<div class="ct-row"><span class="ct-label">■ On track</span>'
                 f'<span class="ct-label" style="color:{theme.OVER}">▨ Over goal</span></div>',
                 unsafe_allow_html=True)
@@ -78,7 +78,7 @@ with st.form("goals", border=True):
     protein = c2.number_input("Protein target (g)", 10, 300, int(goals["protein_day"]), step=5)
     sugar = c1.number_input("Sugar limit (g max)", 5, 200, int(goals["sugar_max_day"]), step=5)
     fat = c2.number_input("Fat limit (g max)", 10, 300, int(goals["fat_max_day"]), step=5)
-    if st.form_submit_button("Save daily goals", type="primary", use_container_width=True):
+    if st.form_submit_button("Save daily goals", type="primary", width="stretch"):
         db.set_goals(user, kcal_day, protein, sugar, fat)
         st.session_state["flash"] = "Goals saved"
         st.rerun()
