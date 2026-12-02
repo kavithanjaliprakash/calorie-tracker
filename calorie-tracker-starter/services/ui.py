@@ -85,6 +85,8 @@ def order_units(options: dict[str, float], is_liquid: bool) -> list[str]:
     then grams or ml last."""
     measure = "ml" if is_liquid else "g"
     head = [u for u in ("pack", "serving") if u in options]
+    if is_liquid:  # unit_options already lists the drink's own units before glass / cup / litre
+        return head + [u for u in options if u not in head and u != "ml"] + (["ml"] if "ml" in options else [])
     own = [u for u in options if u not in head and u not in _PREFERRED and u not in ("g", "ml")]
     common = [u for u in _PREFERRED if u in options and u not in head]
     tail = [measure] if measure in options else []
@@ -110,3 +112,59 @@ def fmt_qty(q: float) -> str:
 @st.cache_data(ttl=3600, show_spinner=False)
 def food_by_id(food_id: int) -> dict | None:
     return db.get_food(food_id)
+
+
+# ---------------------------------------------------------------- food emoji + meals
+_EMOJI = (  # first keyword found in the name wins
+    (("chai", "tea", "coffee", "kehwa", "kahwa", "espresso"), "☕"),
+    (("lassi", "milk", "shake", "smoothie", "buttermilk", "chaas", "doodh"), "🥛"),
+    (("juice", "sharbat", "cooler", "lemonade", "panna", "cola", "soda", "drink"), "🧃"),
+    (("soup", "rasam", "stock", "canjee"), "🍲"),
+    (("biscuit", "cookie", "parle", "marie", "rusk", "bourbon", "oreo"), "🍪"),
+    (("chips", "lay's", "lays", "kurkure", "wafer", "fries"), "🍟"),
+    (("bhujia", "namkeen", "mixture", "sev", "chivda", "chakli", "murukku"), "🥨"),
+    (("biryani", "pulao", "rice", "khichdi", "pongal", "idli"), "🍚"),
+    (("roti", "chapati", "paratha", "parantha", "naan", "phulka", "puri", "poori", "kulcha"), "🫓"),
+    (("dosa", "uttapam", "appam", "chilla", "pancake"), "🥞"),
+    (("samosa", "kachori", "momo", "dumpling"), "🥟"),
+    (("dal", "sambar", "curry", "sabzi", "korma", "masala", "rajma", "chole", "kadhi"), "🍛"),
+    (("egg", "omelette"), "🥚"),
+    (("chicken", "mutton", "meat", "keema", "kebab"), "🍗"),
+    (("fish", "prawn", "shrimp", "crab"), "🐟"),
+    (("paneer", "cheese", "tofu"), "🧀"),
+    (("chocolate", "dairy milk", "kitkat"), "🍫"),
+    (("ladoo", "laddoo", "barfi", "burfi", "halwa", "jalebi", "gulab", "rasgulla", "peda", "kheer", "sweet"), "🍬"),
+    (("cake", "pastry", "muffin"), "🍰"),
+    (("ice cream", "kulfi"), "🍨"),
+    (("noodle", "maggi", "pasta"), "🍜"),
+    (("bread", "pav", "toast", "bun"), "🍞"),
+    (("poha", "upma", "oats", "muesli", "cornflakes"), "🥣"),
+    (("banana",), "🍌"), (("mango",), "🥭"), (("apple",), "🍎"), (("orange",), "🍊"),
+    (("nut", "almond", "cashew", "peanut"), "🥜"),
+    (("salad", "spinach", "palak", "cabbage", "vegetable"), "🥗"),
+)
+
+
+def food_emoji(food: dict) -> tuple[str, str]:
+    """(emoji, tile tint) for a food, from its name; falls back on drink / pack / dish / raw."""
+    from services import theme  # local import: theme imports nothing from here
+
+    name = f"{food.get('brand') or ''} {food.get('name') or ''}".lower()
+    emoji = next((e for words, e in _EMOJI if any(w in name for w in words)), None)
+    if emoji is None:
+        emoji = ("🥤" if food.get("is_liquid") else
+                 {"packaged": "🛍️", "dish": "🍛", "raw": "🥕"}.get(food.get("food_type"), "🍽️"))
+    tint = (theme.TINT[theme.CARBS] if food.get("is_liquid") else
+            {"packaged": theme.TINT[theme.FAT], "dish": theme.TINT[theme.KCAL],
+             "raw": theme.TINT[theme.PROTEIN]}.get(food.get("food_type"), theme.TINT[theme.KCAL]))
+    return emoji, tint
+
+
+MEALS = (("Breakfast", 4, 11), ("Lunch", 11, 16), ("Snacks", 16, 19), ("Dinner", 19, 28))
+
+
+def meal_of(when: dt.datetime) -> str:
+    """Meal from the time it was logged (India time). After midnight counts as dinner."""
+    hour = when.astimezone(IST).hour
+    hour = hour + 24 if hour < 4 else hour
+    return next(name for name, start, end in MEALS if start <= hour < end)

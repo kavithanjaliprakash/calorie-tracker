@@ -1,12 +1,13 @@
 [theme]
 base = "light"
-primaryColor = "#141414"
-backgroundColor = "#FAF7F2"
-secondaryBackgroundColor = "#F1ECE3"
-textColor = "#141414"
-font = "sans-serif"
-borderColor = "#141414"
-baseRadius = "medium"
+primaryColor = "#F06418"
+backgroundColor = "#F5F4FA"
+secondaryBackgroundColor = "#EFEDF6"
+textColor = "#241F3A"
+borderColor = "#E6E3F0"
+baseRadius = "large"
+font = "Figtree:https://fonts.googleapis.com/css2?family=Figtree:wght@400;500;600;700&display=swap"
+headingFont = "'Bricolage Grotesque':https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,600;12..96,800&display=swap"
 
 [client]
 toolbarMode = "minimal"
