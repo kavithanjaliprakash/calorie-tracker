@@ -236,6 +236,7 @@ def test_recent_food_one_tap(fake_db):
 # ---------------------------------------------------------------- today
 def test_delete_then_undo(fake_db):
     at = save(pick(open_add(start(), "lays"), 1))
+    at.button(key="open_1").click().run()  # tap the entry -> edit sheet
     at.button(key="del_1").click().run()
     assert fake_db == [] and "Nothing logged yet" in page_text(at)
     at.button(key="undo_btn").click().run()
@@ -244,6 +245,7 @@ def test_delete_then_undo(fake_db):
 
 def test_edit_amount(fake_db):
     at = save(pick(open_add(start(), "lays"), 1))
+    at.button(key="open_1").click().run()  # tap the entry -> edit sheet
     at.number_input(key="eq_1_serving").set_value(2.0).run()
     at.button(key="es_1").click().run()
     assert fake_db[0]["grams_eaten"] == 80.0

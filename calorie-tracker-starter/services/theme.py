@@ -81,6 +81,15 @@ header[data-testid="stHeader"] {{ background:transparent; height:0; }}
 
 /* food rows (Today entries, recent foods) */
 [class*="st-key-entry_"] [data-testid="stMarkdownContainer"] {{ margin-bottom:0 !important; }}
+/* whole Today entry is one big tap target: the Edit button is stretched invisibly over the row */
+[class*="st-key-entry_"] {{ position:relative; cursor:pointer; transition:transform .08s ease, border-color .15s; }}
+[class*="st-key-entry_"]:active {{ transform:scale(.985); }}
+[class*="st-key-entry_"]:hover, [class*="st-key-entry_"]:focus-within {{ border-color:#FFC59E; }}
+[class*="st-key-open_"] {{ position:absolute !important; inset:0; z-index:2; margin:0 !important;
+    width:100% !important; height:100% !important; max-width:none !important; }}
+[class*="st-key-open_"] .stButton, [class*="st-key-open_"] button {{ width:100% !important; height:100% !important; }}
+[class*="st-key-open_"] button {{ opacity:0; border:none; }}
+.ct-chev {{ color:#B9B4CC; font-size:1.4rem; line-height:1; margin-left:2px; }}
 [class*="st-key-entry_"] [data-testid="stElementContainer"], [class*="st-key-entry_"] [data-testid="stColumn"] {{
     overflow:visible; }}
 .ct-row {{ padding:2px 0; }}
@@ -120,13 +129,17 @@ header[data-testid="stHeader"] {{ background:transparent; height:0; }}
 [class*="st-key-pick_"] button > div, [class*="st-key-alt_"] button > div {{ justify-content:flex-start; width:100%; }}
 [class*="st-key-pick_"] button p, [class*="st-key-alt_"] button p {{ text-align:left; }}
 [class*="st-key-recent_"] button {{ color:var(--kcal); border-color:#FFD2B5; background:#FFF4EC; }}
-[class*="st-key-del_"] button, [class*="st-key-edit_"] button {{
+[class*="st-key-edit_"] button {{
     border:none !important; background:transparent !important; color:var(--muted); padding:4px; min-height:0; }}
 .st-key-avatar button {{ width:42px; height:42px; border-radius:50% !important; background:var(--carbs) !important;
     color:#fff !important; border:none !important; font-weight:800; padding:0; }}
 [class*="st-key-edit_"] button div[aria-hidden="true"], .st-key-avatar button div[aria-hidden="true"] {{ display:none; }}
 [class*="st-key-daynav_"] button {{ border-radius:50% !important; width:34px; height:34px; padding:0; min-height:0;
     background:#fff; }}
+
+/* edit sheet (st.dialog) */
+[role="dialog"] {{ border-radius:24px !important; }}
+[role="dialog"] .stButton > button:not([kind="primary"]) {{ color:var(--over); border-color:#F6C9CB; }}
 
 /* inputs */
 [data-baseweb="input"], [data-baseweb="select"] > div {{ border-radius:14px !important; }}
@@ -198,12 +211,14 @@ def macro(name: str, value: float, goal: float, color: str, kind: str) -> str:
             f'<div class="name">{esc(name)}</div><div class="val">of {goal:,.0f} g</div>{flag}</div>')
 
 
-def food_row(emoji: str, tint: str, name: str, detail: str, kcal: float | None = None) -> str:
+def food_row(emoji: str, tint: str, name: str, detail: str, kcal: float | None = None,
+             chevron: bool = False) -> str:
     kcal_html = (f'<div class="ct-kcal" style="margin-left:auto">{kcal:,.0f} <small>kcal</small></div>'
                  if kcal is not None else "")
+    arrow = '<span class="ct-chev" aria-hidden="true">›</span>' if chevron else ""
     return (f'<div class="ct-row"><div class="ct-emoji" style="background:{tint}">{emoji}</div>'
             f'<div class="txt"><div class="n">{esc(name)}</div><div class="d">{esc(detail)}</div></div>'
-            f'{kcal_html}</div>')
+            f'{kcal_html}{arrow}</div>')
 
 
 def nutrition_tiles(n: dict) -> str:

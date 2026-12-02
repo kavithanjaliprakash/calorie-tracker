@@ -104,6 +104,43 @@ by_meal: dict[str, list] = {}
 for log in logs:
     by_meal.setdefault(meal_of(log["eaten_at"]), []).append(log)
 
+def close_editor() -> None:
+    st.session_state.pop("editing", None)
+
+
+@st.dialog("Edit entry", on_dismiss=close_editor)
+def edit_entry(log: dict, name: str) -> None:
+    """Bottom-sheet style editor: change the amount, or delete the entry."""
+    liquid = bool(log.get("is_liquid"))
+    emoji, tint = food_emoji(log)
+    st.markdown(theme.food_row(emoji, tint, name, f"{float(log['kcal'] or 0):,.0f} kcal now"),
+                unsafe_allow_html=True)
+    food = food_by_id(log["food_id"])
+    options = unit_options(food)
+    units = order_units(options, liquid)
+    current = log["unit_name"] if log["unit_name"] in units else units[0]
+    new_unit = st.selectbox("Unit", units, index=units.index(current), key=f"eu_{log['log_id']}")
+    is_measure = new_unit in ("g", "ml")
+    new_qty = st.number_input(
+        "Amount", min_value=1.0 if is_measure else 0.25,
+        value=float(log["quantity"]) if new_unit == log["unit_name"] else (100.0 if is_measure else 1.0),
+        step=10.0 if is_measure else 0.5, format="%g", key=f"eq_{log['log_id']}_{new_unit}")
+    grams = db.grams_for(new_qty, new_unit, options)
+    st.caption(f"= {amount_text(new_qty, new_unit, grams, liquid)} · "
+               f"{db.nutrition_for(food, grams)['kcal']:,.0f} kcal")
+    if st.button("Save amount", key=f"es_{log['log_id']}", type="primary", width="stretch"):
+        db.update_log(user, log["log_id"], new_qty, new_unit)
+        close_editor()
+        st.session_state["flash"] = f"Updated {name}"
+        st.rerun()
+    if st.button("Delete entry", icon=":material/delete:", key=f"del_{log['log_id']}", width="stretch"):
+        row = db.delete_log(user, log["log_id"])
+        close_editor()
+        if row:
+            st.session_state["undo"] = {"row": row, "label": name}
+        st.rerun()
+
+
 for meal, _, _ in MEALS:
     rows = by_meal.get(meal)
     if not rows:
@@ -117,31 +154,18 @@ for meal, _, _ in MEALS:
         amount = amount_text(float(log["quantity"]), log["unit_name"], float(log["grams_eaten"]), liquid)
         detail = f"{amount} · {float(log['protein_g'] or 0):.1f} g protein"
         with st.container(key=f"entry_{log['log_id']}"):
-            info, edit, remove = st.columns([8, 1, 1], vertical_alignment="center", gap="small")
-            info.markdown(theme.food_row(emoji, tint, name, detail, float(log["kcal"] or 0)),
-                          unsafe_allow_html=True)
-            with edit.container(key=f"edit_{log['log_id']}"):
-                with st.popover("", icon=":material/edit:", help="Change amount"):
-                    st.markdown(f"**{esc(name)}**")
-                    food = food_by_id(log["food_id"])
-                    options = unit_options(food)
-                    units = order_units(options, liquid)
-                    current = log["unit_name"] if log["unit_name"] in units else units[0]
-                    new_unit = st.selectbox("Unit", units, index=units.index(current), key=f"eu_{log['log_id']}")
-                    is_measure = new_unit in ("g", "ml")
-                    new_qty = st.number_input(
-                        "Amount", min_value=1.0 if is_measure else 0.25,
-                        value=float(log["quantity"]) if new_unit == log["unit_name"] else (100.0 if is_measure else 1.0),
-                        step=10.0 if is_measure else 0.5, format="%g", key=f"eq_{log['log_id']}_{new_unit}")
-                    if st.button("Save amount", key=f"es_{log['log_id']}", type="primary", width="stretch"):
-                        db.update_log(user, log["log_id"], new_qty, new_unit)
-                        st.session_state["flash"] = f"Updated {name}"
-                        st.rerun()
-            if remove.button("", icon=":material/delete:", key=f"del_{log['log_id']}", help="Delete this entry"):
-                row = db.delete_log(user, log["log_id"])
-                if row:
-                    st.session_state["undo"] = {"row": row, "label": name}
-                st.rerun()
+            st.markdown(theme.food_row(emoji, tint, name, detail, float(log["kcal"] or 0), chevron=True),
+                        unsafe_allow_html=True)
+            # Invisible button stretched over the whole row (theme.py): tap anywhere on it to edit.
+            if st.button(f"Edit {name}", key=f"open_{log['log_id']}"):
+                st.session_state["editing"] = log["log_id"]
+
+# The edit sheet stays open across its own reruns until Save, Delete or dismiss clears "editing".
+editing = next((log for log in logs if log["log_id"] == st.session_state.get("editing")), None)
+if editing:
+    edit_entry(editing, display_name(editing))
+elif "editing" in st.session_state:
+    close_editor()  # entry gone (deleted elsewhere / another day)
 
 # ---------------------------------------------------------------- floating Add food
 with st.container(key="fab"):
